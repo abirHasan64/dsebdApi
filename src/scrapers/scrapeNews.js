@@ -13,9 +13,10 @@
 const axios = require("axios");
 const cheerio = require("cheerio");
 const { connectDB } = require("../db");
+const config = require('../config');
 
-const NLP_SERVICE_URL = process.env.NLP_SERVICE_URL || "http://127.0.0.1:8000/analyze_batch";
-const NLP_API_KEY = process.env.NLP_API_KEY;
+const NLP_SERVICE_URL = config.nlp.serviceUrl;
+const NLP_API_KEY = config.nlp.apiKey;
 
 // List of news sources to scrape
 const sources = [

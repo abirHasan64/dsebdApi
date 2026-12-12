@@ -6,9 +6,13 @@ import os
 import hmac
 import re
 import asyncio
+from pathlib import Path
 from dotenv import load_dotenv
-load_dotenv()
 from typing import List, Dict
+
+# Always load the repository-root .env, independent of the process working directory.
+ROOT_ENV = Path(__file__).resolve().parent.parent / '.env'
+load_dotenv(ROOT_ENV)
 
 import numpy as np
 import uvicorn

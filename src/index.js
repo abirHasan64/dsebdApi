@@ -2,20 +2,17 @@
  * DSEBD API server.
  * Run one scraper-enabled instance only; set ENABLE_SCRAPER=false on API replicas.
  */
-require('dotenv').config();
+const config = require('./config');
 const express = require('express');
 const http = require('http');
 const crypto = require('crypto');
 const path = require('path');
 
 // Start the scheduler only when this instance is designated as the worker.
-if (process.env.ENABLE_SCRAPER !== 'false') require('../autoScraper');
+if (config.scraper.enabled) require('../autoScraper');
 
 const app = express();
-const port = Number(process.env.PORT || 3000);
-const allowedOrigins = new Set(
-  (process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean)
-);
+const allowedOrigins = new Set(config.cors.origins);
 
 app.disable('x-powered-by');
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
@@ -57,8 +54,8 @@ app.use((req, res, next) => {
 
 // Small in-process limiter. Use a shared store (e.g. Redis) when horizontally scaling.
 const buckets = new Map();
-const WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 60000);
-const MAX_REQUESTS = Number(process.env.RATE_LIMIT_MAX || 120);
+const WINDOW_MS = config.rateLimit.windowMs;
+const MAX_REQUESTS = config.rateLimit.maxRequests;
 app.use((req, res, next) => {
   const now = Date.now();
   const key = req.ip || req.socket.remoteAddress || 'unknown';
@@ -91,12 +88,12 @@ app.use((err, req, res, _next) => {
 });
 
 const server = http.createServer(app);
-server.requestTimeout = Number(process.env.REQUEST_TIMEOUT_MS || 30000);
-server.headersTimeout = 35000;
+server.requestTimeout = config.server.requestTimeoutMs;
+server.headersTimeout = Math.max(config.server.requestTimeoutMs + 5000, 35000);
 server.keepAliveTimeout = 5000;
 
-server.listen(port, () => {
-  console.log(`DSEBD API listening on port ${port}`);
+server.listen(config.server.port, config.server.host, () => {
+  console.log(`DSEBD API listening on ${config.server.host}:${config.server.port}`);
 });
 
 function shutdown(signal) {

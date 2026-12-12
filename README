@@ -11,11 +11,11 @@ Node.js/Express API that collects public Dhaka Stock Exchange market data and st
 ## Setup
 
 1. Install Node dependencies: `npm install`.
-2. Copy `.env.example` to `.env` and fill in your MongoDB connection details.
+2. Copy `.env.example` to `.env` and fill in your MongoDB connection details and service configuration.
 3. Start the API and scraper worker together: `npm start`.
 4. To install Python NLP dependencies, run `python -m pip install -r News/requirements.txt`. Then run `npm run dev` for local development.
 
-Never commit `.env`, database credentials, API keys, or production logs.
+Never commit `.env`, database credentials, API keys, or production logs. Environment-specific hostnames, ports and browser origins are configured in this single root `.env` file.
 
 ## Configuration
 
@@ -25,9 +25,9 @@ Never commit `.env`, database credentials, API keys, or production logs.
 - `CORS_ORIGINS`: comma-separated exact frontend origins. Leave empty for same-origin deployments.
 - `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS`: per-IP in-memory API limit (defaults: 120 requests / 60 seconds).
 - `ENABLE_SCRAPER`: set to `false` on API-only replicas. Exactly one worker should run with scraping enabled.
-- `NLP_SERVICE_URL`: private NLP endpoint (default: `http://127.0.0.1:8000/analyze_batch`).
+- `NLP_HOST` / `NLP_PORT` / `NLP_PROTOCOL`: centralized internal NLP service address. Node derives the `/analyze_batch` URL from these values; Python binds to the same host and port. `NLP_SERVICE_URL` may optionally override the derived URL.
 - `NLP_API_KEY`: optional shared secret; set the same value for Node and Python to authenticate NLP requests.
-- `NLP_HOST`: NLP bind address (default: `127.0.0.1`).
+
 - `FUNDAMENTALS_CONCURRENCY`: bounded company-profile refresh concurrency (default: 4).
 
 ## API
