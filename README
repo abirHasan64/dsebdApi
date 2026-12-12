@@ -1,54 +1,69 @@
-This api fetches live data from dsebd.org website.
-Folder structure after anyone clones this repo:
-📁 DSE_API_Project/
-├── 📁 src/
-    ├── 📁 scrapers/
-    │   ├── 📄 scrapeDSE30.js
-    │   ├── 📄 scrapeLive.js
-    │   ├── 📄 scrapeTop20.js
-    │   ├── 📄 parseCBUL.js
-    │   ├── 📄 parseNAV.js
-    │   ├── 📄 parseEPS.js
-    │   ├── 📄 scrapeIndicesFromHomepage.js
-    │   └── 📄 getStockInfo.js
-    ├── 📄 archiveFetcher.js
-    ├── 📄 db.js
-    ├── 📄 index.html
-    ├── 📄 index.js
-    ├── 📄 routes.js
-    ├── 📄 scraper.js
-    └── 📄 style.css
-├── 📄 autoScraper.js
-├── 📄 package-lock.json
-└── 📄 package.json
+# DSEBD API
 
-after cloning do this:
-1. in the terminal type "npm install"
-2. create a .env and in that file use
-    DB_USER = YOUR_USER_NAME
-    DB_PASS = YOUR_MONGODB_PASSWORD
+Node.js/Express API that collects public Dhaka Stock Exchange market data and stores snapshots in MongoDB.
 
-The final folder structure should look like the following:
-📁 DSE_API_Project/
-├── 📁 node_modules/
-└── 📁 src/
-    ├── 📁 scrapers/
-    │   ├── 📄 scrapeDSE30.js
-    │   ├── 📄 scrapeLive.js
-    │   ├── 📄 scrapeTop20.js
-    │   ├── 📄 parseCBUL.js
-    │   ├── 📄 parseNAV.js
-    │   ├── 📄 parseEPS.js
-    │   ├── 📄 scrapeIndicesFromHomepage.js
-    │   └── 📄 getStockInfo.js
-    ├── 📄 archiveFetcher.js
-    ├── 📄 db.js
-    ├── 📄 index.html
-    ├── 📄 index.js
-    ├── 📄 routes.js
-    ├── 📄 scraper.js
-    └── 📄 style.css
-├── ⚙️.env
-├── 📄 autoScraper.js
-├── 📄 package-lock.json
-└── 📄 package.json
+## Requirements
+
+- Node.js 18+
+- MongoDB Atlas or a MongoDB-compatible deployment
+- Python 3.10+ only for the optional news NLP service
+
+## Setup
+
+1. Install Node dependencies: `npm install`.
+2. Copy `.env.example` to `.env` and fill in your MongoDB connection details.
+3. Start the API and scraper worker together: `npm start`.
+4. For local development with the NLP service, install `News/requirements.txt`, then run `npm run dev`.
+
+Never commit `.env`, database credentials, API keys, or production logs.
+
+## Configuration
+
+- `MONGODB_URI`: preferred complete MongoDB connection string. Alternatively set `DB_USER` and `DB_PASS`.
+- `DB_NAME`: database name (default: `dse`).
+- `PORT`: API port (default: `3000`).
+- `CORS_ORIGINS`: comma-separated exact frontend origins. Leave empty for same-origin deployments.
+- `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS`: per-IP in-memory API limit (defaults: 120 requests / 60 seconds).
+- `ENABLE_SCRAPER`: set to `false` on API-only replicas. Exactly one worker should run with scraping enabled.
+- `NLP_SERVICE_URL`: private NLP endpoint (default: `http://127.0.0.1:8000/analyze_batch`).
+- `NLP_API_KEY`: optional shared secret; set the same value for Node and Python to authenticate NLP requests.
+- `NLP_HOST`: NLP bind address (default: `127.0.0.1`).
+- `FUNDAMENTALS_CONCURRENCY`: bounded company-profile refresh concurrency (default: 4).
+
+## API
+
+- `GET /`: lightweight project page.
+- `GET /live`: latest cached live market snapshot.
+- `GET /live/:code`: one instrument from the cached snapshot.
+- `GET /live/indices`: latest cached indices.
+- `GET /dse30` and `GET /top20`: cached market lists.
+- `GET /archive?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&page=1&limit=100`: historical data.
+- `GET /archive/:code?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&page=1&limit=100`: instrument history.
+- `GET /archive/latest`: all stored instruments for the latest archive date.
+- `GET /news/all?page=1&limit=100`: paginated cached news.
+- `GET /news/:stockCode?page=1&limit=100`: cached news tagged to one instrument.
+
+Archive range defaults to a maximum of 90 days; page size is capped at 500. GET routes do not trigger scrapers or other expensive background work. Responses may include `X-Total-Count`, `X-Page`, `X-Page-Size`, `X-Archive-Date`, and `X-Request-Id` headers.
+
+## Background jobs and data quality
+
+- Live quotes run once per minute; indices refresh every five minutes.
+- Company fundamentals refresh separately once per day and are stored in `fundamentals_cache`.
+- Daily archive and hourly news jobs run in the background.
+- Per-job locks prevent overlapping executions within one process.
+- Scraper results are validated before replacing caches. Empty or suspiciously small results leave the last good snapshot intact and mark cache status stale.
+- The scheduler is process-local. Do not run multiple scraper-enabled API replicas without introducing a distributed lock or a dedicated single worker.
+
+## Security and production notes
+
+- Configure exact `CORS_ORIGINS` values for browser clients.
+- The API applies security headers, JSON body limits, and a per-IP rate limiter. The built-in limiter is process-local; use a shared store such as Redis when scaling horizontally.
+- Keep MongoDB credentials in environment variables, use a least-privilege database user, restrict Atlas network access, and rotate any credential that has ever been exposed.
+- The NLP service binds to localhost by default. If it must be reachable over a network, set `NLP_API_KEY` in both services and protect the network path with TLS/firewall rules.
+- Do not expose FastAPI docs in production.
+- This repository has not been load-tested or validated against a live DSE trading session as part of these changes. Verify selectors, archive date formats, database indexes, and deployment environment before production rollout.
+- Confirm DSE data licensing/redistribution permissions before commercial use. This project is a data service, not an investment recommendation service.
+
+## Known data caveats
+
+The news scraper currently stores headline/link metadata and the scrape timestamp. It does not reliably extract source publication timestamps or full article text, so `publishedAt` is null until source-specific date parsing is implemented. Sentiment is attached per matched stock, but the selected model and relevance thresholds still require validation on manually labelled Bangladeshi financial news.
