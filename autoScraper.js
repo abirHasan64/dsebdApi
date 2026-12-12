@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { dse } = require('./src/config/scrapingSources');
 const cron = require('node-cron');
 const scrapeLive = require('./src/scrapers/scrapeLive');
 const scrapeDSE30 = require('./src/scrapers/scrapeDSE30');
@@ -83,7 +84,7 @@ async function scrapeAndSaveAll() {
 
 async function scrapeAndSaveIndices() {
   await runJob('indices', async () => {
-    const response = await axios.get('https://www.dsebd.org/', { timeout: 15000 });
+    const response = await axios.get(dse.homepage, { timeout: 15000 });
     const indices = await scrapeIndicesFromHomepage(response.data);
     await saveCache('indices', indices);
   });
