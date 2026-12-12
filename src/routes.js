@@ -20,7 +20,7 @@ function getRangeDays(start, end) {
 function parsePagination(query) {
   const page = Number.parseInt(query.page || '1', 10);
   const limit = Number.parseInt(query.limit || '100', 10);
-  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
+  if (!Number.isInteger(page) || page < 1 || page > 1000 || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
     return null;
   }
   return { page, limit, skip: (page - 1) * limit };
