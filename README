@@ -37,6 +37,8 @@ Never commit `.env`, database credentials, API keys, or production logs.
 - `GET /live/:code`: one instrument from the cached snapshot.
 - `GET /live/indices`: latest cached indices.
 - `GET /dse30` and `GET /top20`: cached market lists.
+- `GET /fundamentals?page=1&limit=100`: paginated company fundamentals.
+- `GET /fundamentals/:code`: one company's latest cached fundamentals.
 - `GET /archive?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&page=1&limit=100`: historical data.
 - `GET /archive/:code?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&page=1&limit=100`: instrument history.
 - `GET /archive/latest`: all stored instruments for the latest archive date.
