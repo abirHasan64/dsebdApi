@@ -13,9 +13,15 @@ const running = new Set();
 const MIN_COUNTS = { live: Number(process.env.MIN_LIVE_STOCKS || 20), dse30: 10, top20: 5, indices: 1 };
 
 async function saveCache(type, data) {
-  const count = Array.isArray(data) ? data.length : (data && Object.keys(data).length ? 1 : 0);
   const minimum = MIN_COUNTS[type] || 1;
-  if (!data || count < minimum) throw new Error(`${type} snapshot rejected: ${count} records (minimum ${minimum})`);
+  const validRows = Array.isArray(data)
+    ? data.filter(row => type === 'indices' || (row && typeof row.code === 'string' && /^[A-Z0-9.-]{1,20}$/.test(row.code)))
+    : data;
+  const count = Array.isArray(validRows) ? validRows.length : (validRows && Object.keys(validRows).length ? 1 : 0);
+  if (!data || count < minimum) throw new Error(`${type} snapshot rejected: ${count} valid records (minimum ${minimum})`);
+  if (Array.isArray(data) && validRows.length !== data.length) {
+    throw new Error(`${type} snapshot rejected: invalid instrument rows detected`);
+  }
 
   const db = await connectDB();
   const now = new Date();
