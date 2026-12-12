@@ -5,6 +5,7 @@
 
 const axios = require('axios');
 const cheerio = require('cheerio');
+const { dse } = require('./config/scrapingSources');
 
 /**
  * Scrapes historical stock data from DSE archive
@@ -13,7 +14,7 @@ const cheerio = require('cheerio');
  * @returns {Array} Array of stock data objects with OHLC values
  */
 async function scrapeArchiveFromWeb(startDate, endDate) {
-  const url = `https://www.dsebd.org/day_end_archive.php?startDate=${startDate}&endDate=${endDate}&inst=All%20Instrument&archive=data`;
+  const url = dse.archive(startDate, endDate);
   
   const resp = await axios.get(url, { timeout: 20000, maxContentLength: 10 * 1024 * 1024 });
   const $ = cheerio.load(resp.data);
