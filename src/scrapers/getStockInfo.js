@@ -143,7 +143,7 @@ const parseNAV = require("./parseNAV");
 
 async function getStockInfo(code) {
   try {
-    const url = `https://www.dsebd.org/displayCompany.php?name=${code}`;
+    const url = dse.companyProfile(code);
     const res = await axios.get(url);
     const $ = cheerio.load(res.data);
 
