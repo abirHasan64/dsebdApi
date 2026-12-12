@@ -1,31 +1,53 @@
 /**
- * MongoDB connection and database initialization
- * Manages the connection to MongoDB Atlas and creates necessary indices
+ * MongoDB connection and index initialization.
+ * Prefer a complete MONGODB_URI; legacy DB_USER/DB_PASS remain supported.
  */
-
 const { MongoClient } = require('mongodb');
 require('dotenv').config();
 
-const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@dhakastockexchangeapi.thiqdiu.mongodb.net/?retryWrites=true&w=majority&appName=dhakaStockExchangeApi`;
-
-const client = new MongoClient(uri);
-let db;
-
-/**
- * Connects to MongoDB and initializes the database
- * Creates unique index on (date, code) tuple to prevent duplicate archive data
- * @returns {Promise<Object>} MongoDB database instance
- */
-async function connectDB() {
-  if (!db) {
-    await client.connect();
-    db = client.db("dse");
-
-    // Create unique index on date + code to avoid duplicates in history collection
-    const col = db.collection('history');
-    await col.createIndex({ date: 1, code: 1 }, { unique: true });
-  }
-  return db;
+function buildMongoUri() {
+  if (process.env.MONGODB_URI) return process.env.MONGODB_URI;
+  const { DB_USER, DB_PASS } = process.env;
+  if (!DB_USER || !DB_PASS) throw new Error('Set MONGODB_URI or both DB_USER and DB_PASS');
+  return `mongodb+srv://${encodeURIComponent(DB_USER)}:${encodeURIComponent(DB_PASS)}@dhakastockexchangeapi.thiqdiu.mongodb.net/?retryWrites=true&w=majority&appName=dhakaStockExchangeApi`;
 }
 
-module.exports = { connectDB };
+const client = new MongoClient(buildMongoUri(), {
+  serverSelectionTimeoutMS: Number(process.env.DB_CONNECT_TIMEOUT_MS || 10000),
+  maxPoolSize: Number(process.env.DB_MAX_POOL_SIZE || 20),
+  minPoolSize: 0
+});
+
+let db;
+let connecting;
+
+async function connectDB() {
+  if (db) return db;
+  if (!connecting) {
+    connecting = (async () => {
+      await client.connect();
+      const database = client.db(process.env.DB_NAME || 'dse');
+      await Promise.all([
+        database.collection('history').createIndex({ date: 1, code: 1 }, { unique: true }),
+        database.collection('history').createIndex({ code: 1, date: -1 }),
+        database.collection('news_archive').createIndex({ link: 1 }, { unique: true, sparse: true }),
+        database.collection('news_archive').createIndex({ stockCodes: 1, scrapedAt: -1 }),
+        database.collection('fundamentals_cache').createIndex({ code: 1 }, { unique: true })
+      ]);
+      db = database;
+      return db;
+    })().catch(error => {
+      connecting = null;
+      throw error;
+    });
+  }
+  return connecting;
+}
+
+async function closeDB() {
+  await client.close();
+  db = undefined;
+  connecting = undefined;
+}
+
+module.exports = { connectDB, closeDB };
