@@ -6,6 +6,8 @@ import os
 import hmac
 import re
 import asyncio
+from dotenv import load_dotenv
+load_dotenv()
 from typing import List, Dict
 
 import numpy as np
