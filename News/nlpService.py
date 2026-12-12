@@ -1,43 +1,46 @@
 """
-Fast NLP microservice: stock-news relevance + sentiment
-- SentenceTransformer embeddings with caching
-- Batch relevance scoring
-- DistilBERT sentiment analysis
+Private NLP microservice for DSE news relevance and company-targeted sentiment.
+Set NLP_API_KEY in both Node and Python environments for shared-secret authentication.
 """
-
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+import os
+import hmac
+import re
+import asyncio
 from typing import List, Dict
+
 import numpy as np
 import uvicorn
-import asyncio
-
+from fastapi import FastAPI, HTTPException, Header
+from pydantic import BaseModel, Field
 from sentence_transformers import SentenceTransformer
 from transformers import pipeline
 
-app = FastAPI(title="Stock News NLP Service")
+app = FastAPI(title="DSEBD News NLP", docs_url=None if os.getenv("NLP_DISABLE_DOCS", "true").lower() == "true" else "/docs",
+              redoc_url=None)
 
-# ---------------- Models ----------------
-EMBED_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-SENTIMENT_MODEL = "distilbert-base-uncased-finetuned-sst-2-english"
+EMBED_MODEL_NAME = os.getenv("EMBED_MODEL_NAME", "sentence-transformers/all-MiniLM-L6-v2")
+# Finance-specific model supports positive, negative and neutral labels.
+SENTIMENT_MODEL = os.getenv("SENTIMENT_MODEL", "ProsusAI/finbert")
+NLP_API_KEY = os.getenv("NLP_API_KEY")
 
 print("Loading embedding model...")
 embed_model = SentenceTransformer(EMBED_MODEL_NAME)
-print("Loading sentiment model...")
+print("Loading finance sentiment model...")
 sentiment_pipe = pipeline("sentiment-analysis", model=SENTIMENT_MODEL)
 
-# ---------------- Alias embedding cache ----------------
 alias_cache: Dict[str, np.ndarray] = {}
 cache_lock = asyncio.Lock()
 
-# ---------------- Pydantic schemas ----------------
+
 class BatchItem(BaseModel):
-    code: str
-    aliases: List[str]
+    code: str = Field(min_length=1, max_length=20)
+    aliases: List[str] = Field(default_factory=list, max_length=20)
+
 
 class BatchRequest(BaseModel):
-    text: str
-    candidates: List[BatchItem]
+    text: str = Field(min_length=1, max_length=4000)
+    candidates: List[BatchItem] = Field(max_length=600)
+
 
 class BatchResponseItem(BaseModel):
     code: str
@@ -46,64 +49,77 @@ class BatchResponseItem(BaseModel):
     sentiment_label: str
     sentiment_score: float
 
-# ---------------- Utility functions ----------------
+
 def cosine_sim(a: np.ndarray, b: np.ndarray) -> float:
     denom = np.linalg.norm(a) * np.linalg.norm(b)
-    return float(np.dot(a, b) / denom) if denom != 0 else 0.0
+    return float(np.dot(a, b) / denom) if denom else 0.0
+
 
 async def get_alias_embedding(alias: str) -> np.ndarray:
     key = alias.strip().lower()
     async with cache_lock:
-        if key in alias_cache:
-            return alias_cache[key]
-        emb = embed_model.encode(alias, convert_to_numpy=True, normalize_embeddings=True)
-        alias_cache[key] = emb
-        return emb
+        if key not in alias_cache:
+            alias_cache[key] = embed_model.encode(alias, convert_to_numpy=True, normalize_embeddings=True)
+        return alias_cache[key]
+
 
 def sentiment_analysis(text: str):
     try:
-        res = sentiment_pipe(text[:512])[0]
-        return res["label"].lower(), float(res["score"])
+        result = sentiment_pipe(text[:4000], truncation=True)[0]
+        label = str(result["label"]).lower()
+        if label not in {"positive", "negative", "neutral"}:
+            label = "neutral"
+        return label, float(result["score"])
     except Exception:
         return "neutral", 0.0
 
-def is_alias_in_text(text: str, aliases: List[str]) -> bool:
-    """Check if any alias appears in the text."""
-    text_upper = text.upper()
-    return any(alias.upper() in text_upper for alias in aliases)
 
-# ---------------- Endpoints ----------------
+def is_alias_in_text(text: str, aliases: List[str]) -> bool:
+    normalized = text.casefold()
+    for alias in aliases:
+        candidate = alias.strip().casefold()
+        if len(candidate) < 2:
+            continue
+        # Avoid accidental matches inside unrelated words (e.g. "ACI" in "social").
+        pattern = r"(?<![\w])" + re.escape(candidate) + r"(?![\w])"
+        if re.search(pattern, normalized):
+            return True
+    return False
+
+
 @app.post("/analyze_batch", response_model=List[BatchResponseItem])
-async def analyze_batch(req: BatchRequest):
-    if not req.text:
-        raise HTTPException(status_code=400, detail="Missing text")
+async def analyze_batch(req: BatchRequest, x_api_key: str | None = Header(default=None)):
+    if NLP_API_KEY and not hmac.compare_digest(x_api_key or "", NLP_API_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if not req.candidates:
+        return []
 
     text_emb = embed_model.encode(req.text, convert_to_numpy=True, normalize_embeddings=True)
     label, score = sentiment_analysis(req.text)
     results = []
 
-    for cand in req.candidates:
-        aliases = cand.aliases.copy()
-        if cand.code.upper() not in [a.upper() for a in aliases]:
-            aliases.append(cand.code)
+    for candidate in req.candidates:
+        aliases = list(dict.fromkeys([a.strip() for a in candidate.aliases if a.strip()]))
+        if candidate.code.upper() not in [a.upper() for a in aliases]:
+            aliases.append(candidate.code)
 
         sims = []
         for alias in aliases:
             emb = await get_alias_embedding(alias)
             sims.append(cosine_sim(text_emb, emb))
         max_sim = max(sims) if sims else 0.0
-        relevant = max_sim >= 0.4 and is_alias_in_text(req.text, aliases)
+        relevant = max_sim >= float(os.getenv("NEWS_RELEVANCE_THRESHOLD", "0.4")) and is_alias_in_text(req.text, aliases)
 
         results.append({
-            "code": cand.code,
+            "code": candidate.code.upper(),
             "relevance_score": round(max_sim, 3),
             "relevant": relevant,
-            "sentiment_label": label,
-            "sentiment_score": score
+            "sentiment_label": label if relevant else "neutral",
+            "sentiment_score": score if relevant else 0.0
         })
-
     return results
 
-# ---------------- Run ----------------
+
 if __name__ == "__main__":
-    uvicorn.run("nlpService:app", host="0.0.0.0", port=8000, log_level="info")
+    uvicorn.run("nlpService:app", host=os.getenv("NLP_HOST", "127.0.0.1"),
+                port=int(os.getenv("NLP_PORT", "8000")), log_level="info")
