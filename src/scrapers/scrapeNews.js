@@ -14,7 +14,8 @@ const axios = require("axios");
 const cheerio = require("cheerio");
 const { connectDB } = require("../db");
 
-const NLP_SERVICE_URL = "http://localhost:8000/analyze_batch"; // Python microservice endpoint
+const NLP_SERVICE_URL = process.env.NLP_SERVICE_URL || "http://127.0.0.1:8000/analyze_batch";
+const NLP_API_KEY = process.env.NLP_API_KEY;
 
 // List of news sources to scrape
 const sources = [
@@ -132,7 +133,7 @@ async function loadStockData() {
 
 async function scrapeSourceArticles(source) {
   try {
-    const res = await axios.get(source.url);
+    const res = await axios.get(source.url, { timeout: 15000, maxContentLength: 5 * 1024 * 1024 });
     const $ = cheerio.load(res.data);
     const selectors = [
       "article h2 a",
@@ -176,7 +177,10 @@ async function scrapeSourceArticles(source) {
 async function analyzeBatch(articleTitle, stockCandidates) {
   try {
     const payload = { text: articleTitle, candidates: stockCandidates };
-    const res = await axios.post(NLP_SERVICE_URL, payload, { timeout: 30000 });
+    const res = await axios.post(NLP_SERVICE_URL, payload, {
+      timeout: 30000,
+      headers: NLP_API_KEY ? { "X-API-Key": NLP_API_KEY } : {}
+    });
     return res.data;
   } catch (err) {
     console.error("NLP batch error:", err.message);
@@ -214,7 +218,7 @@ async function scrapeNews() {
 
       try {
         await newsCol.updateOne(
-          { title: art.title, link: art.link },
+          { link: art.link },
           {
             $set: {
               title: art.title,
@@ -222,9 +226,14 @@ async function scrapeNews() {
               source: art.source,
               stockCodes: relevantStocks.map((r) => r.code),
               relevanceScores: relevantStocks.map((r) => r.relevance_score),
+              // Sentiment belongs to a company/article pair, not the whole article.
+              sentimentByStock: Object.fromEntries(relevantStocks.map((r) => [r.code, {
+                label: r.sentiment_label,
+                score: r.sentiment_score
+              }])),
               sentimentLabel: relevantStocks[0].sentiment_label,
               sentimentScore: relevantStocks[0].sentiment_score,
-              date: new Date(),
+              publishedAt: null, // Source publication time is not currently parsed.
               scrapedAt: new Date(),
             },
           },
