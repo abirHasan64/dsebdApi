@@ -111,7 +111,7 @@ async def analyze_batch(req: BatchRequest, x_api_key: str | None = Header(defaul
         max_sim = max(sims) if sims else 0.0
         relevant = max_sim >= float(os.getenv("NEWS_RELEVANCE_THRESHOLD", "0.4")) and is_alias_in_text(req.text, aliases)
         # Score only the sentence(s) that mention this issuer where possible.
-        sentences = re.split(r"(?<=[.!?])\\s+", req.text)
+        sentences = re.split(r"(?<=[.!?])\s+", req.text)
         target_context = " ".join(sentence for sentence in sentences if is_alias_in_text(sentence, aliases))
         label, score = sentiment_analysis(target_context or req.text) if relevant else ("neutral", 0.0)
 
