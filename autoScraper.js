@@ -1,144 +1,176 @@
 const axios = require('axios');
+const cron = require('node-cron');
 const scrapeLive = require('./src/scrapers/scrapeLive');
 const scrapeDSE30 = require('./src/scrapers/scrapeDSE30');
 const scrapeTop20 = require('./src/scrapers/scrapeTop20');
 const scrapeIndicesFromHomepage = require('./src/scrapers/scrapeIndicesFromHomepage');
+const getStockInfo = require('./src/scrapers/getStockInfo');
 const { scrapeArchiveFromWeb } = require('./src/archiveFetcher');
 const { connectDB } = require('./src/db');
-const cron = require('node-cron');
 const scrapeNews = require('./src/scrapers/scrapeNews');
 
-/**
- * Saves scraped data to MongoDB cache collection
- * @param {string} type - Cache type (e.g., 'live', 'dse30', 'top20', 'indices')
- * @param {Array|Object} data - Data to cache
- */
-async function saveCache(type, data) {
-  const db = await connectDB();
-  const collection = db.collection(`${type}_cache`);
+const running = new Set();
+const MIN_COUNTS = { live: Number(process.env.MIN_LIVE_STOCKS || 20), dse30: 10, top20: 5, indices: 1 };
 
-  await collection.updateOne(
+async function saveCache(type, data) {
+  const count = Array.isArray(data) ? data.length : (data && Object.keys(data).length ? 1 : 0);
+  const minimum = MIN_COUNTS[type] || 1;
+  if (!data || count < minimum) throw new Error(`${type} snapshot rejected: ${count} records (minimum ${minimum})`);
+
+  const db = await connectDB();
+  const now = new Date();
+  await db.collection(`${type}_cache`).updateOne(
     { type },
-    {
-      $set: {
-        type,
-        data,
-        timestamp: new Date()
-      }
-    },
+    { $set: { type, data, timestamp: now, lastSuccessfulUpdate: now, status: 'healthy', recordCount: count },
+      $setOnInsert: { createdAt: now } },
     { upsert: true }
   );
-
-  console.log(`[${type}] Cache saved (${Array.isArray(data) ? data.length : 1} items)`);
+  console.log(`[${type}] Cache updated with ${count} records`);
 }
 
-/**
- * Scrapes and caches live stock data, DSE30, and Top20 shares
- */
+async function recordFailure(type, error) {
+  try {
+    const db = await connectDB();
+    await db.collection(`${type}_cache`).updateOne(
+      { type },
+      { $set: { lastAttemptedUpdate: new Date(), lastErrorAt: new Date(),
+        lastError: String(error.message || error).slice(0, 500), status: 'stale' } }
+    );
+  } catch (dbError) {
+    console.error(`[${type}] Could not record scrape failure:`, dbError.message);
+  }
+}
+
+async function runJob(name, task) {
+  if (running.has(name)) {
+    console.log(`[${name}] Previous run still active; skipping overlap`);
+    return;
+  }
+  running.add(name);
+  try {
+    await task();
+  } catch (error) {
+    console.error(`[${name}] Job failed:`, error.message);
+    await recordFailure(name, error);
+  } finally {
+    running.delete(name);
+  }
+}
+
 async function scrapeAndSaveAll() {
-  try {
-    const liveRaw = await scrapeLive();
-    const live = liveRaw[0]?.stocks || [];
+  await runJob('live', async () => {
+    const result = await scrapeLive();
+    const stocks = result?.[0]?.stocks;
+    if (!Array.isArray(stocks)) throw new Error('Unexpected live scraper response');
+    await saveCache('live', stocks);
+  });
 
-    const [dse30, top20] = await Promise.all([
-      scrapeDSE30(),
-      scrapeTop20()
-    ]);
-
-    await Promise.all([
-      saveCache('live', live),
-      saveCache('dse30', dse30),
-      saveCache('top20', top20)
-    ]);
-  } catch (error) {
-    console.error('[scraper] Error during scraping:', error.message);
-  }
+  await Promise.all([
+    runJob('dse30', async () => saveCache('dse30', await scrapeDSE30())),
+    runJob('top20', async () => saveCache('top20', await scrapeTop20()))
+  ]);
 }
 
-/**
- * Scrapes and caches market indices data
- */
 async function scrapeAndSaveIndices() {
-  try {
-    const homepageResp = await axios.get('https://www.dsebd.org/');
-    const indices = await scrapeIndicesFromHomepage(homepageResp.data);
+  await runJob('indices', async () => {
+    const response = await axios.get('https://www.dsebd.org/', { timeout: 15000 });
+    const indices = await scrapeIndicesFromHomepage(response.data);
     await saveCache('indices', indices);
-  } catch (error) {
-    console.error('[indices] Error during scraping:', error.message);
-  }
+  });
 }
 
-// Initialize scraping on startup
-scrapeAndSaveAll();
-scrapeAndSaveIndices();
+// Refresh fundamentals separately from high-frequency quote scraping.
+// A bounded worker pool avoids one HTTP request per symbol running at once.
+async function refreshFundamentals() {
+  await runJob('fundamentals', async () => {
+    const db = await connectDB();
+    const cache = await db.collection('live_cache').findOne({ type: 'live' });
+    const stocks = cache?.data || [];
+    if (!stocks.length) throw new Error('No live symbols available for fundamentals refresh');
 
-// Schedule live/DSE30/Top20 scraping every 60 seconds
-setInterval(scrapeAndSaveAll, 60 * 1000);
-
-// Schedule indices scraping every 60 seconds
-setInterval(scrapeAndSaveIndices, 60 * 1000);
-
-/**
- * Calculates the date to scrape based on Bangladesh timezone
- * Returns today if after 4 PM BD time, otherwise returns yesterday
- * Format: YYYY-MM-DD
- */
-function getScrapeDate() {
-  const now = new Date();
-
-  // Convert to BD timezone (UTC+6)
-  const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
-  const bdTime = new Date(utc + (6 * 3600000));
-
-  // After 4 PM BD time: scrape today, otherwise scrape yesterday
-  if (bdTime.getHours() >= 16) {
-    return bdTime.toISOString().slice(0, 10);
-  } else {
-    bdTime.setDate(bdTime.getDate() - 1);
-    return bdTime.toISOString().slice(0, 10);
-  }
-}
-
-// Archive scraper: Daily at 6 PM BD time (12 PM UTC)
-cron.schedule('0 12 * * *', async () => {
-  const startDate = getScrapeDate();
-  const endDate = startDate;
-
-  try {
-    console.log(`[archive] Starting scrape for ${startDate}...`);
-
-    const data = await scrapeArchiveFromWeb(startDate, endDate);
-
-    if (data.length > 0) {
-      const db = await connectDB();
-      const col = db.collection('history');
-
-      const operations = data.map(doc => ({
-        updateOne: {
-          filter: { date: doc.date, code: doc.code },
-          update: { $set: doc },
-          upsert: true
+    const collection = db.collection('fundamentals_cache');
+    const concurrency = Math.max(1, Math.min(8, Number(process.env.FUNDAMENTALS_CONCURRENCY || 4)));
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < stocks.length) {
+        const stock = stocks[cursor++];
+        try {
+          const info = await getStockInfo(stock.code);
+          if (!info || !Object.keys(info).length) continue;
+          const fetchedAt = new Date();
+          await collection.updateOne(
+            { code: stock.code },
+            { $set: { code: stock.code, ...info, fetchedAt, source: 'DSE company profile' } },
+            { upsert: true }
+          );
+        } catch (error) {
+          console.warn(`[fundamentals] ${stock.code} failed: ${error.message}`);
         }
-      }));
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
 
-      await col.bulkWrite(operations);
-      console.log(`[archive] ${data.length} items saved for ${startDate}`);
-    } else {
-      console.log(`[archive] No data found for ${startDate}`);
+    // Enrich the existing quote cache only after the fundamentals pass.
+    const latestFundamentals = await collection.find({}).toArray();
+    const byCode = new Map(latestFundamentals.map(item => [item.code, item]));
+    const enriched = stocks.map(stock => {
+      const info = byCode.get(stock.code);
+      if (!info) return stock;
+      const { _id, code, fetchedAt, source, ...fields } = info;
+      return { ...stock, ...fields, fundamentalsFetchedAt: fetchedAt };
+    });
+    await saveCache('live', enriched);
+    console.log('[fundamentals] Refresh completed');
+  });
+}
+
+function getDhakaScrapeDate() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', hourCycle: 'h23'
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  const date = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day)));
+  if (Number(values.hour) < 16) date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+async function archiveDaily() {
+  await runJob('archive', async () => {
+    const date = getDhakaScrapeDate();
+    const data = await scrapeArchiveFromWeb(date, date);
+    if (!Array.isArray(data) || data.length < 20) {
+      throw new Error(`Archive snapshot incomplete for ${date}: ${data?.length || 0} rows`);
     }
-  } catch (err) {
-    console.error('[archive] Error:', err.message);
-  }
-});
+    const db = await connectDB();
+    const operations = data.map(doc => ({
+      updateOne: { filter: { date: doc.date, code: doc.code }, update: { $set: doc }, upsert: true }
+    }));
+    await db.collection('history').bulkWrite(operations, { ordered: false });
+    await db.collection('archive_scraping_status').updateOne(
+      { date }, { $set: { date, status: 'complete', recordCount: data.length, completedAt: new Date() } }, { upsert: true }
+    );
+  });
+}
 
-// News scraper: Hourly at the start of each hour
-cron.schedule('0 * * * *', async () => {
-  try {
-    await scrapeNews();
-    console.log('[news] Scraping completed successfully.');
-  } catch (error) {
-    console.error('[news] Scraping failed:', error.message);
-  }
-});
+async function scrapeAndSaveNews() {
+  await runJob('news', async () => {
+    const result = await scrapeNews();
+    console.log('[news] Scrape run finished', result || '');
+  });
+}
 
+// One worker process should own this scheduler. Set ENABLE_SCRAPER=false on API-only replicas.
+if (process.env.ENABLE_SCRAPER !== 'false') {
+  setTimeout(() => {
+    scrapeAndSaveAll();
+    scrapeAndSaveIndices();
+  }, 1000);
+  cron.schedule('* * * * *', scrapeAndSaveAll);
+  cron.schedule('*/5 * * * *', scrapeAndSaveIndices);
+  cron.schedule('15 17 * * *', refreshFundamentals, { timezone: 'Asia/Dhaka' });
+  cron.schedule('0 18 * * *', archiveDaily, { timezone: 'Asia/Dhaka' });
+  cron.schedule('0 * * * *', scrapeAndSaveNews);
+}
 
+module.exports = { scrapeAndSaveAll, scrapeAndSaveIndices, refreshFundamentals, archiveDaily, saveCache };
