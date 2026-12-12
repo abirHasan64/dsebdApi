@@ -2,10 +2,11 @@
 // const cheerio = require("cheerio");
 // const parseEPS = require("./parseEPS");
 // const parseNAV = require("./parseNAV");
+const { dse } = require("../config/scrapingSources");
 
 // async function getStockInfo(code) {
 //   try {
-//     const url = `https://www.dsebd.org/displayCompany.php?name=${code}`;
+//     const url = dse.companyProfile(code);
 //     const res = await axios.get(url, { timeout: 15000, maxContentLength: 5 * 1024 * 1024 }); // 15 seconds
 //     const $ = cheerio.load(res.data);
 
