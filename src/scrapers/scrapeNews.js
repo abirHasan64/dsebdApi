@@ -14,62 +14,10 @@ const axios = require("axios");
 const cheerio = require("cheerio");
 const { connectDB } = require("../db");
 const config = require('../config');
+const { news: sources } = require('../config/scrapingSources');
 
 const NLP_SERVICE_URL = config.nlp.serviceUrl;
 const NLP_API_KEY = config.nlp.apiKey;
-
-// List of news sources to scrape
-const sources = [
-  {
-    name: "DailyStarEconomy",
-    url: "https://www.thedailystar.net/business/economy",
-  },
-  {
-    name: "DailyStarBanking",
-    url: "https://www.thedailystar.net/business/banking",
-  },
-  {
-    name: "DailyStarTelecom",
-    url: "https://www.thedailystar.net/business/telecom",
-  },
-  {
-    name: "BusinessStandardStocks",
-    url: "https://www.tbsnews.net/economy/stocks",
-  },
-  {
-    name: "BusinessStandardIndustry",
-    url: "https://www.tbsnews.net/economy/industry",
-  },
-  { name: "ProthomAloBusiness", url: "https://en.prothomalo.com/business" },
-  {
-    name: "NewAgeStocks",
-    url: "https://www.newagebd.net/articlelist/92/stocks",
-  },
-  {
-    name: "NewAgeBanking",
-    url: "https://www.newagebd.net/articlelist/90/banking",
-  },
-  {
-    name: "DhakaTribuneStock",
-    url: "https://www.dhakatribune.com/business/stock",
-  },
-  {
-    name: "DhakaTribuneBank",
-    url: "https://www.dhakatribune.com/business/banks",
-  },
-  {
-    name: "FinancialExpressStock",
-    url: "https://thefinancialexpress.com.bd/page/stock/bangladesh",
-  },
-  {
-    name: "FinancialExpressTrade",
-    url: "https://thefinancialexpress.com.bd/trade",
-  },
-  {
-    name: "FinancialExpressEconomy",
-    url: "https://thefinancialexpress.com.bd/page/economy/bangladesh",
-  },
-];
 
 /**
  * Normalizes text by removing special characters and extra spaces
