@@ -15,7 +15,7 @@ const cheerio = require('cheerio');
 async function scrapeArchiveFromWeb(startDate, endDate) {
   const url = `https://www.dsebd.org/day_end_archive.php?startDate=${startDate}&endDate=${endDate}&inst=All%20Instrument&archive=data`;
   
-  const resp = await axios.get(url);
+  const resp = await axios.get(url, { timeout: 20000, maxContentLength: 10 * 1024 * 1024 });
   const $ = cheerio.load(resp.data);
 
   const rows = [];
