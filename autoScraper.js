@@ -31,10 +31,14 @@ async function saveCache(type, data) {
 async function recordFailure(type, error) {
   try {
     const db = await connectDB();
-    await db.collection(`${type}_cache`).updateOne(
-      { type },
-      { $set: { lastAttemptedUpdate: new Date(), lastErrorAt: new Date(),
-        lastError: String(error.message || error).slice(0, 500), status: 'stale' } }
+    const cacheJobs = new Set(['live', 'dse30', 'top20', 'indices']);
+    const collection = cacheJobs.has(type) ? `${type}_cache` : 'scraper_status';
+    const filter = cacheJobs.has(type) ? { type } : { job: type };
+    await db.collection(collection).updateOne(
+      filter,
+      { $set: { ...filter, lastAttemptedUpdate: new Date(), lastErrorAt: new Date(),
+        lastError: String(error.message || error).slice(0, 500), status: 'stale' } },
+      { upsert: true }
     );
   } catch (dbError) {
     console.error(`[${type}] Could not record scrape failure:`, dbError.message);
