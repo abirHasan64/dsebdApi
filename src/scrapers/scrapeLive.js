@@ -1,68 +1,62 @@
 /**
- * Fetches the DSE live quote table and circuit-breaker limits.
- * Fundamentals are intentionally fetched by a separate, slower job.
- * A failed/empty scrape throws so callers cannot overwrite a good cache.
+ * Fetches live public-board quotes from the current DSE JSON API.
+ * Circuit-breaker limits remain a separate legacy source and are not fetched
+ * here because the old endpoint has been returning access/retirement errors.
+ * A failed/empty response throws so callers cannot overwrite a good cache.
  */
 const axios = require('axios');
-const cheerio = require('cheerio');
-const parseCBUL = require('./parseCBUL');
 const { dse } = require('../config/scrapingSources');
 
 const DSE_TIMEOUT_MS = Number(process.env.DSE_HTTP_TIMEOUT_MS || 15000);
 
 async function scrapeLive() {
-  const client = axios.create({
+  const response = await axios.get(dse.currentApi.livePrices, {
     timeout: DSE_TIMEOUT_MS,
-    headers: { 'User-Agent': 'DSEBD-DataClient/1.0 (+https://github.com/abirHasan64/dsebdApi)' }
+    headers: { Accept: 'application/json' }
   });
 
-  const [dsexResp, cbulResp] = await Promise.all([
-    client.get(dse.liveQuotes),
-    client.get(dse.circuitBreaker)
-  ]);
+  const payload = response.data;
+  if (!payload || !Array.isArray(payload.cols) || !Array.isArray(payload.rows)) {
+    throw new Error('Current DSE live API returned an unexpected response shape');
+  }
 
-  const $ = cheerio.load(dsexResp.data);
   const stocks = [];
-  $('table.table-bordered tbody tr').each((_, tr) => {
-    const tds = $(tr).find('td');
-    if (tds.length < 11) return;
+  for (const values of payload.rows) {
+    if (!Array.isArray(values)) continue;
+    const row = Object.fromEntries(payload.cols.map((key, index) => [key, values[index]]));
+    if (row.board !== 'PUBLIC') continue;
 
-    const code = $(tds[1]).text().trim().toUpperCase();
-    if (!/^[A-Z0-9.-]{1,20}$/.test(code)) return;
+    const code = String(row.code || '').trim().toUpperCase();
+    if (!/^[A-Z0-9.-]{1,20}$/.test(code)) continue;
 
-    const number = (index) => {
-      const raw = $(tds[index]).text().replace(/,/g, '').trim();
-      if (!raw || raw === '-') return null;
-      const value = Number(raw);
-      return Number.isFinite(value) ? value : null;
+    const numeric = (value) => {
+      if (value === null || value === undefined || value === '' || value === '-') return null;
+      const parsed = Number(String(value).replace(/,/g, ''));
+      return Number.isFinite(parsed) ? parsed : null;
     };
 
+    const ltp = numeric(row.ltp);
+    const ycp = numeric(row.ycp);
     stocks.push({
       code,
-      ltp: number(2),
-      high: number(3),
-      low: number(4),
-      close: number(5),
-      ycp: number(6),
-      change: number(7),
-      trade: number(8),
-      value_mn: number(9),
-      volume: number(10),
+      ltp,
+      high: numeric(row.high),
+      low: numeric(row.low),
+      close: numeric(row.close),
+      ycp,
+      change: ltp !== null && ycp !== null ? Number((ltp - ycp).toFixed(2)) : null,
+      trade: numeric(row.trades),
+      value_mn: numeric(row.value),
+      volume: numeric(row.volume),
       lowerLimit: null,
       upperLimit: null,
       breakerPercent: null,
       refFloor: null
     });
-  });
-
-  // A non-empty response is not necessarily a valid market snapshot.
-  if (stocks.length < Number(process.env.MIN_LIVE_STOCKS || 20)) {
-    throw new Error(`Live scrape incomplete: only ${stocks.length} valid instruments parsed`);
   }
 
-  const cbulMap = parseCBUL(cbulResp.data);
-  for (const stock of stocks) {
-    if (cbulMap[stock.code]) Object.assign(stock, cbulMap[stock.code]);
+  if (stocks.length < Number(process.env.MIN_LIVE_STOCKS || 20)) {
+    throw new Error(`Live scrape incomplete: only ${stocks.length} valid public-board instruments parsed`);
   }
 
   return [{ stocks }];
