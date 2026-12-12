@@ -30,7 +30,8 @@ async function connectDB() {
       await Promise.all([
         database.collection('history').createIndex({ date: 1, code: 1 }, { unique: true }),
         database.collection('history').createIndex({ code: 1, date: -1 }),
-        database.collection('news_archive').createIndex({ link: 1 }, { unique: true, sparse: true }),
+        // Non-unique during migration: existing archive records may contain duplicates.
+        database.collection('news_archive').createIndex({ link: 1 }, { sparse: true }),
         database.collection('news_archive').createIndex({ stockCodes: 1, scrapedAt: -1 }),
         database.collection('fundamentals_cache').createIndex({ code: 1 }, { unique: true })
       ]);
