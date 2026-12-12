@@ -1,316 +1,179 @@
 const express = require('express');
 const path = require('path');
-const router = express.Router();
-const { scrapeLive, scrapeDSE30, scrapeTop20 } = require('./scraper');
-const { scrapeArchiveFromWeb } = require('./archiveFetcher');
-const scrapeNews = require("./scrapers/scrapeNews");
 const { connectDB } = require('./db');
 
-// Helper: get array of dates between two dates (inclusive)
-function getDateRangeArray(start, end) {
-  const arr = [];
-  let dt = new Date(start);
-  const endDt = new Date(end);
-  while (dt <= endDt) {
-    arr.push(dt.toISOString().slice(0, 10));
-    dt.setDate(dt.getDate() + 1);
+const router = express.Router();
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_RANGE_DAYS = Number(process.env.MAX_ARCHIVE_RANGE_DAYS || 90);
+const MAX_PAGE_SIZE = 500;
+
+function validDate(value) {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function getRangeDays(start, end) {
+  return (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000;
+}
+
+function parsePagination(query) {
+  const page = Number.parseInt(query.page || '1', 10);
+  const limit = Number.parseInt(query.limit || '100', 10);
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
+    return null;
   }
-  return arr;
+  return { page, limit, skip: (page - 1) * limit };
 }
 
 function formatToDhakaTime(date) {
-  return new Date(date).toLocaleString('en-GB', {
-    timeZone: 'Asia/Dhaka',
-    hour12: false
-  }).replace(',', '');
+  return new Date(date).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', hour12: false }).replace(',', '');
 }
 
-router.get('/live/indices', async (req, res) => {
-  try {
-    const db = await connectDB();
-    const cache = await db.collection('indices_cache').findOne({ type: 'indices' });
+function sendError(res, error, context) {
+  console.error(`[${context}]`, error);
+  res.status(500).json({ error: 'Internal server error' });
+}
 
-    if (!cache) return res.status(404).json({ error: 'No indices data found' });
+async function getCache(res, collectionName, type, label) {
+  const db = await connectDB();
+  const cache = await db.collection(collectionName).findOne({ type });
+  if (!cache) return res.status(404).json({ error: `No ${label} data found` });
+  return res.json({
+    lastUpdated: cache.timestamp ? formatToDhakaTime(cache.timestamp) : null,
+    status: cache.status || 'unknown',
+    data: cache.data
+  });
+}
 
-    res.json({
-      lastUpdated: formatToDhakaTime(new Date(cache.timestamp)),
-      data: cache.data
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/live/indices', async (_req, res) => {
+  try { return await getCache(res, 'indices_cache', 'indices', 'indices'); }
+  catch (error) { return sendError(res, error, 'live/indices'); }
 });
 
+router.get('/live', async (_req, res) => {
+  try { return await getCache(res, 'live_cache', 'live', 'live'); }
+  catch (error) { return sendError(res, error, 'live'); }
+});
 
-router.get('/live', async (req, res) => {
+// Serve a single instrument from the latest cache; never trigger a market-wide scrape here.
+router.get('/live/:code', async (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,20}$/.test(code)) return res.status(400).json({ error: 'Invalid stock code' });
   try {
     const db = await connectDB();
     const cache = await db.collection('live_cache').findOne({ type: 'live' });
-
-    if (!cache) return res.status(404).json({ error: 'No live data found' });
-
-    res.json({
-      lastUpdated: formatToDhakaTime(new Date(cache.timestamp)),
-      data: cache.data
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    const stock = cache?.data?.find(item => item.code === code);
+    if (!stock) return res.status(404).json({ error: `Stock '${code}' not found in latest cache` });
+    res.set('X-Data-Updated-At', cache.timestamp ? new Date(cache.timestamp).toISOString() : '');
+    return res.json(stock);
+  } catch (error) { return sendError(res, error, 'live/:code'); }
 });
 
-router.get('/live/:code', async (req, res) => {
-  const code = req.params.code.toUpperCase();
-  try {
-    const [{ stocks }] = await scrapeLive();
-    const stock = stocks.find(s => s.code.toUpperCase() === code);
-
-    if (!stock) {
-      return res.status(404).json({ error: `Stock '${code}' not found.` });
-    }
-
-    res.json(stock);
-  } catch (e) {
-    console.error(`Error fetching live data for ${code}:`, e.message);
-    res.status(500).json({ error: e.message });
-  }
+router.get('/dse30', async (_req, res) => {
+  try { return await getCache(res, 'dse30_cache', 'dse30', 'DSE30'); }
+  catch (error) { return sendError(res, error, 'dse30'); }
 });
 
-
-
-router.get('/dse30', async (req, res) => {
-  try {
-    const db = await connectDB();
-    const cache = await db.collection('dse30_cache').findOne({ type: 'dse30' });
-
-    if (!cache) return res.status(404).json({ error: 'No DSE30 data found' });
-
-    res.json({
-      lastUpdated: formatToDhakaTime(new Date(cache.timestamp)),
-      data: cache.data
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/top20', async (_req, res) => {
+  try { return await getCache(res, 'top20_cache', 'top20', 'Top 20'); }
+  catch (error) { return sendError(res, error, 'top20'); }
 });
 
-// Route to get Top 20 shares
-router.get('/top20', async (req, res) => {
-  try {
-    const db = await connectDB();
-    const cache = await db.collection('top20_cache').findOne({ type: 'top20' });
-
-    if (!cache) return res.status(404).json({ error: 'No Top 20 data found' });
-
-    res.json({
-      lastUpdated: formatToDhakaTime(new Date(cache.timestamp)),
-      data: cache.data
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Archive route with deduplication and DB caching
+// Archive reads are cache-only. Backfills belong in a controlled worker, not public GET requests.
 router.get('/archive', async (req, res) => {
   const { startDate, endDate } = req.query;
-  if (!startDate || !endDate) {
-    return res.status(400).json({ error: 'startDate and endDate query parameters are required (YYYY-MM-DD)' });
+  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
+    return res.status(400).json({ error: 'Valid startDate and endDate (YYYY-MM-DD) are required' });
   }
+  if (getRangeDays(startDate, endDate) > MAX_RANGE_DAYS) {
+    return res.status(400).json({ error: `Date range cannot exceed ${MAX_RANGE_DAYS} days` });
+  }
+  const pagination = parsePagination(req.query);
+  if (!pagination) return res.status(400).json({ error: `page must be >= 1 and limit must be 1-${MAX_PAGE_SIZE}` });
 
   try {
     const db = await connectDB();
+    const filter = { date: { $gte: startDate, $lte: endDate } };
     const col = db.collection('history');
-
-    // Fetch existing data from MongoDB in the date range
-    const existingData = await col.find({
-      date: { $gte: startDate, $lte: endDate }
-    }).toArray();
-
-    // Determine which dates are missing in the DB
-    const existingDates = new Set(existingData.map(d => d.date));
-    const allDates = getDateRangeArray(startDate, endDate);
-    const missingDates = allDates.filter(date => !existingDates.has(date));
-
-    let scrapedData = [];
-    if (missingDates.length > 0) {
-      // Scrape the missing date range from the website
-      const scrapeStart = missingDates[0];
-      const scrapeEnd = missingDates[missingDates.length - 1];
-
-      scrapedData = await scrapeArchiveFromWeb(scrapeStart, scrapeEnd);
-
-      if (scrapedData.length > 0) {
-        // Bulk upsert scraped data to MongoDB to avoid duplicates
-        const bulkOps = scrapedData.map(doc => ({
-          updateOne: {
-            filter: { date: doc.date, code: doc.code },
-            update: { $set: doc },
-            upsert: true
-          }
-        }));
-
-        await col.bulkWrite(bulkOps);
-      }
-    }
-
-    // Fetch full data again after insertion to send back combined data
-    const finalData = await col.find({
-      date: { $gte: startDate, $lte: endDate }
-    }).sort({ date: 1 }).toArray();
-
-    res.json(finalData);
-  } catch (e) {
-    console.error('Error in /archive:', e);
-    res.status(500).json({ error: e.message });
-  }
+    const [data, total] = await Promise.all([
+      col.find(filter).sort({ date: 1, code: 1 }).skip(pagination.skip).limit(pagination.limit).toArray(),
+      col.countDocuments(filter)
+    ]);
+    res.set('X-Total-Count', String(total));
+    res.set('X-Page', String(pagination.page));
+    res.set('X-Page-Size', String(pagination.limit));
+    return res.json(data);
+  } catch (error) { return sendError(res, error, 'archive'); }
 });
 
-router.get('/archive/latest', async (req, res) => {
+router.get('/archive/latest', async (_req, res) => {
   try {
     const db = await connectDB();
     const col = db.collection('history');
-
-    // Get the latest archive entry
-    const latest = await col
-      .find()
-      .sort({ date: -1 })
-      .limit(1)
-      .toArray();
-
-    if (latest.length === 0) {
-      return res.status(404).json({ message: 'No data found in history collection.' });
-    }
-
-    const latestEntry = latest[0];
-
-    // Check for duplicates: count how many documents share this same date + code
-    const duplicateCount = await col.countDocuments({
-      date: latestEntry.date,
-      code: latestEntry.code
-    });
-
-    let duplicates = [];
-    if (duplicateCount > 1) {
-      duplicates = await col
-        .find({ date: latestEntry.date, code: latestEntry.code })
-        .toArray();
-    }
-
-    res.json({
-      latest: latestEntry,
-      duplicateCount,
-      duplicates: duplicateCount > 1 ? duplicates : undefined
-    });
-  } catch (e) {
-    console.error('Error in /archive/latest:', e.message);
-    res.status(500).json({ error: e.message });
-  }
+    const latest = await col.findOne({}, { sort: { date: -1 }, projection: { date: 1 } });
+    if (!latest) return res.status(404).json({ message: 'No data found in history collection.' });
+    const data = await col.find({ date: latest.date }).sort({ code: 1 }).limit(1000).toArray();
+    res.set('X-Archive-Date', latest.date);
+    return res.json(data);
+  } catch (error) { return sendError(res, error, 'archive/latest'); }
 });
 
-// Archive by stock code
 router.get('/archive/:code', async (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
   const { startDate, endDate } = req.query;
-  const { code } = req.params;
-
-  if (!startDate || !endDate) {
-    return res.status(400).json({ error: 'startDate and endDate query parameters are required (YYYY-MM-DD)' });
+  if (!/^[A-Z0-9.-]{1,20}$/.test(code)) return res.status(400).json({ error: 'Invalid stock code' });
+  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
+    return res.status(400).json({ error: 'Valid startDate and endDate (YYYY-MM-DD) are required' });
   }
-
-  if (!code) {
-    return res.status(400).json({ error: 'Stock code is required in URL path' });
+  if (getRangeDays(startDate, endDate) > MAX_RANGE_DAYS) {
+    return res.status(400).json({ error: `Date range cannot exceed ${MAX_RANGE_DAYS} days` });
   }
+  const pagination = parsePagination(req.query);
+  if (!pagination) return res.status(400).json({ error: `page must be >= 1 and limit must be 1-${MAX_PAGE_SIZE}` });
 
   try {
     const db = await connectDB();
+    const filter = { code, date: { $gte: startDate, $lte: endDate } };
     const col = db.collection('history');
-
-    const data = await col.find({
-      code: code.toUpperCase(),
-      date: { $gte: startDate, $lte: endDate }
-    }).sort({ date: 1 }).toArray();
-
-    res.json(data);
-  } catch (e) {
-    console.error('Error in /archive/:code:', e);
-    res.status(500).json({ error: e.message });
-  }
+    const [data, total] = await Promise.all([
+      col.find(filter).sort({ date: 1 }).skip(pagination.skip).limit(pagination.limit).toArray(),
+      col.countDocuments(filter)
+    ]);
+    res.set('X-Total-Count', String(total));
+    res.set('X-Page', String(pagination.page));
+    return res.json(data);
+  } catch (error) { return sendError(res, error, 'archive/:code'); }
 });
 
-// get news articles with sentiment
-// Trigger news scraping manually
-router.get("/news", async (req, res) => {
+// News endpoints only read stored data. Scraping is owned by the scheduled worker.
+router.get('/news/all', async (req, res) => {
+  const pagination = parsePagination(req.query);
+  if (!pagination) return res.status(400).json({ error: `page must be >= 1 and limit must be 1-${MAX_PAGE_SIZE}` });
   try {
-    const scraped = await scrapeNews();
-    // return the freshly scraped items to the caller for convenience
-    res.json({ message: "News scraping completed successfully.", items: scraped });
-  } catch (e) {
-    console.error("Error scraping news:", e.message);
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Get all news articles from archive
-// Optional: Add ?fresh=true query parameter to trigger fresh scraping before returning results
-// Usage:
-//   GET /news/all                  → Fast: returns cached news instantly
-//   GET /news/all?fresh=true       → Slower: scrapes fresh news first (30-60 sec), then returns
-router.get("/news/all", async (req, res) => {
-  try {
-    // Extract 'fresh' query parameter (default: false)
-    const { fresh } = req.query;
-    
-    // If fresh=true, trigger a scrape before returning data
-    // This allows users to opt-in to wait for the latest news when needed
-    if (fresh === 'true') {
-      console.log('[news/all] Fresh scrape requested. Starting scrape...');
-      await scrapeNews();
-      console.log('[news/all] Fresh scrape completed.');
-    }
-    
-    // Connect to database and fetch all news articles
     const db = await connectDB();
-    const news = await db
-      .collection("news_archive")
-      .find({})
-      .sort({ date: -1 }) // Sort by newest first
-      .toArray();
-    
-    // Return response with info about data freshness
-    res.json({
-      fresh: fresh === 'true', // Indicates if data was freshly scraped
-      message: fresh === 'true' 
-        ? "News scraped and retrieved successfully." 
-        : "Cached news retrieved. Use ?fresh=true to scrape the latest.",
-      totalArticles: news.length,
-      items: news
-    });
-  } catch (err) {
-    console.error('[news/all] Error:', err.message);
-    res.status(500).json({ error: err.message });
-  }
+    const col = db.collection('news_archive');
+    const [items, total] = await Promise.all([
+      col.find({}).sort({ scrapedAt: -1 }).skip(pagination.skip).limit(pagination.limit).toArray(),
+      col.countDocuments({})
+    ]);
+    return res.json({ totalArticles: total, page: pagination.page, limit: pagination.limit, items });
+  } catch (error) { return sendError(res, error, 'news/all'); }
 });
 
-
-// Get latest sentiment scores for a stock
-router.get("/news/:stockCode", async (req, res) => {
+router.get('/news/:stockCode', async (req, res) => {
+  const code = String(req.params.stockCode || '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,20}$/.test(code)) return res.status(400).json({ error: 'Invalid stock code' });
+  const pagination = parsePagination(req.query);
+  if (!pagination) return res.status(400).json({ error: `page must be >= 1 and limit must be 1-${MAX_PAGE_SIZE}` });
   try {
-    await scrapeNews(); // scrape news & save to DB
     const db = await connectDB();
-    const code = req.params.stockCode.toUpperCase();
-    const news = await db
-      .collection("news_archive")
-      .find({ stockCodes: code })
-      .sort({ date: -1 })
-      .toArray();
-    res.json(news);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    const items = await db.collection('news_archive').find({ stockCodes: code })
+      .sort({ scrapedAt: -1 }).skip(pagination.skip).limit(pagination.limit).toArray();
+    return res.json(items);
+  } catch (error) { return sendError(res, error, 'news/:stockCode'); }
 });
 
-// Simple API health check
-router.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
-});
+router.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
 module.exports = router;
