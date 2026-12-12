@@ -101,12 +101,14 @@ async function refreshFundamentals() {
     const collection = db.collection('fundamentals_cache');
     const concurrency = Math.max(1, Math.min(8, Number(process.env.FUNDAMENTALS_CONCURRENCY || 4)));
     let cursor = 0;
+    let successCount = 0;
     const worker = async () => {
       while (cursor < stocks.length) {
         const stock = stocks[cursor++];
         try {
           const info = await getStockInfo(stock.code);
           if (!info || !Object.keys(info).length) continue;
+          successCount += 1;
           const fetchedAt = new Date();
           await collection.updateOne(
             { code: stock.code },
@@ -119,8 +121,9 @@ async function refreshFundamentals() {
       }
     };
     await Promise.all(Array.from({ length: concurrency }, worker));
+    if (successCount === 0) throw new Error('Fundamentals refresh produced no valid company records');
 
-    console.log('[fundamentals] Refresh completed');
+    console.log(`[fundamentals] Refreshed ${successCount}/${stocks.length} company profiles`);
   });
 }
 
