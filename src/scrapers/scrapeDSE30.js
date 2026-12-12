@@ -5,10 +5,11 @@
 
 const axios = require('axios');
 const cheerio = require('cheerio');
+const { dse } = require('../config/scrapingSources');
 
 async function scrapeDSE30() {
   try {
-    const res = await axios.get('https://www.dsebd.org/dse30_share.php', { timeout: 15000 });
+    const res = await axios.get(dse.dse30, { timeout: 15000 });
     const $ = cheerio.load(res.data);
     const shares = [];
 
