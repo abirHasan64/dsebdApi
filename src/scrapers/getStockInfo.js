@@ -6,7 +6,7 @@
 // async function getStockInfo(code) {
 //   try {
 //     const url = `https://www.dsebd.org/displayCompany.php?name=${code}`;
-//     const res = await axios.get(url); // 15 seconds
+//     const res = await axios.get(url, { timeout: 15000, maxContentLength: 5 * 1024 * 1024 }); // 15 seconds
 //     const $ = cheerio.load(res.data);
 
 //     let sector,
