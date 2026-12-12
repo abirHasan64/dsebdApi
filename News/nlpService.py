@@ -130,5 +130,5 @@ async def analyze_batch(req: BatchRequest, x_api_key: str | None = Header(defaul
 
 
 if __name__ == "__main__":
-    uvicorn.run("nlpService:app", host=os.getenv("NLP_HOST", "127.0.0.1"),
+    uvicorn.run("nlpService:app", host=os.getenv("NLP_BIND_HOST", "127.0.0.1"),
                 port=int(os.getenv("NLP_PORT", "8000")), log_level="info")

@@ -41,8 +41,7 @@ module.exports = Object.freeze({
     host: nlpHost,
     port: nlpPort,
     protocol: nlpProtocol,
-    serviceUrl: process.env.NLP_SERVICE_URL ||
-      `${nlpProtocol}://${nlpHost}:${nlpPort}/analyze_batch`,
+    serviceUrl: `${nlpProtocol}://${nlpHost}:${nlpPort}/analyze_batch`,
     apiKey: process.env.NLP_API_KEY || ''
   })
 });

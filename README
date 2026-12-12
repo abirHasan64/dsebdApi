@@ -25,7 +25,7 @@ Never commit `.env`, database credentials, API keys, or production logs. Environ
 - `CORS_ORIGINS`: comma-separated exact frontend origins. Leave empty for same-origin deployments.
 - `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS`: per-IP in-memory API limit (defaults: 120 requests / 60 seconds).
 - `ENABLE_SCRAPER`: set to `false` on API-only replicas. Exactly one worker should run with scraping enabled.
-- `NLP_HOST` / `NLP_PORT` / `NLP_PROTOCOL`: centralized internal NLP service address. Node derives the `/analyze_batch` URL from these values; Python binds to the same host and port. `NLP_SERVICE_URL` may optionally override the derived URL.
+- `NLP_HOST` / `NLP_PORT` / `NLP_PROTOCOL`: centralized internal NLP service address. Node derives the `/analyze_batch` URL from `NLP_PROTOCOL`, `NLP_HOST` and `NLP_PORT`. Python listens on `NLP_BIND_HOST` and `NLP_PORT`.
 - `NLP_API_KEY`: optional shared secret; set the same value for Node and Python to authenticate NLP requests.
 
 - `FUNDAMENTALS_CONCURRENCY`: bounded company-profile refresh concurrency (default: 4).
@@ -61,7 +61,7 @@ Archive range defaults to a maximum of 90 days; page size is capped at 500. GET 
 - Configure exact `CORS_ORIGINS` values for browser clients.
 - The API applies security headers, JSON body limits, and a per-IP rate limiter. The built-in limiter is process-local; use a shared store such as Redis when scaling horizontally.
 - Keep MongoDB credentials in environment variables, use a least-privilege database user, restrict Atlas network access, and rotate any credential that has ever been exposed.
-- The NLP service binds to localhost by default. If it must be reachable over a network, set `NLP_API_KEY` in both services and protect the network path with TLS/firewall rules.
+- The NLP service binds to `NLP_BIND_HOST` (localhost by default). If it must be reachable over a network, set `NLP_API_KEY` in both services and protect the network path with TLS/firewall rules.
 - Do not expose FastAPI docs in production.
 - This repository has not been load-tested or validated against a live DSE trading session as part of these changes. Verify selectors, archive date formats, database indexes, and deployment environment before production rollout.
 - Confirm DSE data licensing/redistribution permissions before commercial use. This project is a data service, not an investment recommendation service.
