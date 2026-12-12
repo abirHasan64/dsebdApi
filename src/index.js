@@ -8,6 +8,9 @@ const http = require('http');
 const crypto = require('crypto');
 const path = require('path');
 
+// Start the scheduler only when this instance is designated as the worker.
+if (process.env.ENABLE_SCRAPER !== 'false') require('../autoScraper');
+
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const allowedOrigins = new Set(
