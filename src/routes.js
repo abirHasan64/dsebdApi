@@ -146,6 +146,32 @@ router.get('/archive/:code', async (req, res) => {
   } catch (error) { return sendError(res, error, 'archive/:code'); }
 });
 
+// Fundamentals are refreshed separately from high-frequency quote scraping.
+router.get('/fundamentals', async (req, res) => {
+  const pagination = parsePagination(req.query);
+  if (!pagination) return res.status(400).json({ error: `page must be >= 1 and limit must be 1-${MAX_PAGE_SIZE}` });
+  try {
+    const db = await connectDB();
+    const col = db.collection('fundamentals_cache');
+    const [items, total] = await Promise.all([
+      col.find({}).sort({ code: 1 }).skip(pagination.skip).limit(pagination.limit).toArray(),
+      col.countDocuments({})
+    ]);
+    return res.json({ totalCompanies: total, page: pagination.page, limit: pagination.limit, items });
+  } catch (error) { return sendError(res, error, 'fundamentals'); }
+});
+
+router.get('/fundamentals/:code', async (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,20}$/.test(code)) return res.status(400).json({ error: 'Invalid stock code' });
+  try {
+    const db = await connectDB();
+    const item = await db.collection('fundamentals_cache').findOne({ code });
+    if (!item) return res.status(404).json({ error: `No fundamentals found for ${code}` });
+    return res.json(item);
+  } catch (error) { return sendError(res, error, 'fundamentals/:code'); }
+});
+
 // News endpoints only read stored data. Scraping is owned by the scheduled worker.
 router.get('/news/all', async (req, res) => {
   const pagination = parsePagination(req.query);
