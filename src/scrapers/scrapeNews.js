@@ -112,16 +112,22 @@ function generateAliases(companyName, code) {
  */
 async function loadStockData() {
   const db = await connectDB();
-  const cache = await db.collection("live_cache").findOne({ type: "live" });
+  const [cache, fundamentals] = await Promise.all([
+    db.collection("live_cache").findOne({ type: "live" }),
+    db.collection("fundamentals_cache").find({}).toArray()
+  ]);
   if (!cache || !cache.data) return {};
+  const fundamentalsByCode = new Map(fundamentals.map(item => [item.code, item]));
   const stockMap = {};
   cache.data.forEach((stock) => {
-    if (!stock.code || !stock.companyName) return;
+    const info = fundamentalsByCode.get(stock.code);
+    const companyName = stock.companyName || info?.companyName;
+    if (!stock.code || !companyName) return;
     const code = stock.code.toUpperCase();
     stockMap[code] = {
       code,
-      companyName: stock.companyName,
-      aliases: generateAliases(stock.companyName, code),
+      companyName,
+      aliases: generateAliases(companyName, code),
     };
   });
   console.log(
