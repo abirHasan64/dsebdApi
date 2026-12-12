@@ -11,7 +11,7 @@
  *
  * Do not use this registry to bypass access controls or rate limits.
  */
-const DSE_CURRENT_BASE_URL = 'https://www.dse.com.bd';
+const DSE_CURRENT_BASE_URL = 'https://dse.com.bd';
 const DSE_LEGACY_BASE_URL = 'https://old.dsebd.org';
 
 const currentApi = Object.freeze({
