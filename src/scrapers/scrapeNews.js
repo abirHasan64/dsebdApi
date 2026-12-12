@@ -7,7 +7,7 @@
  * 3. Checks relevance to DSE stocks and sentiment
  * 4. Stores matched articles in MongoDB with sentiment scores
  * 
- * Requires Python NLP service running on http://localhost:8000
+ * Requires the Python NLP service configured in the repository-root .env file
  */
 
 const axios = require("axios");
