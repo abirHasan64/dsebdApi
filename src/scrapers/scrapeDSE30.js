@@ -8,7 +8,7 @@ const cheerio = require('cheerio');
 
 async function scrapeDSE30() {
   try {
-    const res = await axios.get('https://www.dsebd.org/dse30_share.php');
+    const res = await axios.get('https://www.dsebd.org/dse30_share.php', { timeout: 15000 });
     const $ = cheerio.load(res.data);
     const shares = [];
 
