@@ -15,7 +15,7 @@ async function scrapeTop20() {
     // Parse table rows and extract stock data
     $('table.table-bordered tbody tr').each((i, el) => {
       const tds = $(el).find('td');
-      if (tds.length > 1) {
+      if (tds.length >= 10) {
         shares.push({
           code: $(tds[1]).text().trim(),
           ltp: $(tds[2]).text().trim(),
