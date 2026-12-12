@@ -6,6 +6,7 @@
 const axios = require('axios');
 const cheerio = require('cheerio');
 const parseCBUL = require('./parseCBUL');
+const { dse } = require('../config/scrapingSources');
 
 const DSE_TIMEOUT_MS = Number(process.env.DSE_HTTP_TIMEOUT_MS || 15000);
 
@@ -16,8 +17,8 @@ async function scrapeLive() {
   });
 
   const [dsexResp, cbulResp] = await Promise.all([
-    client.get('https://www.dsebd.org/latest_share_price_scroll_l.php'),
-    client.get('https://www.dsebd.org/cbul.php')
+    client.get(dse.liveQuotes),
+    client.get(dse.circuitBreaker)
   ]);
 
   const $ = cheerio.load(dsexResp.data);
