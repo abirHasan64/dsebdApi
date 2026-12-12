@@ -97,7 +97,6 @@ async def analyze_batch(req: BatchRequest, x_api_key: str | None = Header(defaul
         return []
 
     text_emb = embed_model.encode(req.text, convert_to_numpy=True, normalize_embeddings=True)
-    label, score = sentiment_analysis(req.text)
     results = []
 
     for candidate in req.candidates:
@@ -111,13 +110,17 @@ async def analyze_batch(req: BatchRequest, x_api_key: str | None = Header(defaul
             sims.append(cosine_sim(text_emb, emb))
         max_sim = max(sims) if sims else 0.0
         relevant = max_sim >= float(os.getenv("NEWS_RELEVANCE_THRESHOLD", "0.4")) and is_alias_in_text(req.text, aliases)
+        # Score only the sentence(s) that mention this issuer where possible.
+        sentences = re.split(r"(?<=[.!?])\\s+", req.text)
+        target_context = " ".join(sentence for sentence in sentences if is_alias_in_text(sentence, aliases))
+        label, score = sentiment_analysis(target_context or req.text) if relevant else ("neutral", 0.0)
 
         results.append({
             "code": candidate.code.upper(),
             "relevance_score": round(max_sim, 3),
             "relevant": relevant,
-            "sentiment_label": label if relevant else "neutral",
-            "sentiment_score": score if relevant else 0.0
+            "sentiment_label": label,
+            "sentiment_score": score
         })
     return results
 
