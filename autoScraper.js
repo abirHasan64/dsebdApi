@@ -110,16 +110,6 @@ async function refreshFundamentals() {
     };
     await Promise.all(Array.from({ length: concurrency }, worker));
 
-    // Enrich the existing quote cache only after the fundamentals pass.
-    const latestFundamentals = await collection.find({}).toArray();
-    const byCode = new Map(latestFundamentals.map(item => [item.code, item]));
-    const enriched = stocks.map(stock => {
-      const info = byCode.get(stock.code);
-      if (!info) return stock;
-      const { _id, code, fetchedAt, source, ...fields } = info;
-      return { ...stock, ...fields, fundamentalsFetchedAt: fetchedAt };
-    });
-    await saveCache('live', enriched);
     console.log('[fundamentals] Refresh completed');
   });
 }
